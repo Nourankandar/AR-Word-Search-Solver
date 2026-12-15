@@ -49,6 +49,10 @@ def show(title: str, image: np.ndarray) -> None:
     """للـ demo بكل ملف: يعرض الصورة وينتظر مفتاح. (AR_NO_GUI=1 بيوقف العرض، للتجارب بدون شاشة)."""
     if os.environ.get("AR_NO_GUI"):
         return
+    cv.namedWindow(title, cv.WINDOW_NORMAL | cv.WINDOW_KEEPRATIO)   # نافذة بتتكبّر وبتتصغّر بالماوس
+    h, w = image.shape[:2]
+    fit = min(1.0, 960 / w, 540 / h)                                 # صغّرها إذا أكبر من 960x540 لتوسع بالشاشة
+    cv.resizeWindow(title, int(w * fit), int(h * fit))
     cv.imshow(title, image)
     print(f"[{title}] press any key in the window to continue")
     cv.waitKey(0)

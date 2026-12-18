@@ -181,10 +181,11 @@ def detect_grid(frame: np.ndarray) -> Optional[Grid]:
     if quad is None:
         return None
     gray_full = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
-    corners = refine_corners(gray_full, quad * scale)
+    rough = np.float32(quad * scale)
+    corners = refine_corners(gray_full, rough)
 
     dst = np.float32([[0, 0], [800, 0], [800, 800], [0, 800]])
-    flat = cv.warpPerspective(gray_full, cv.getPerspectiveTransform(corners, dst), (800, 800))
+    flat = cv.warpPerspective(gray_full, cv.getPerspectiveTransform(rough, dst), (800, 800), flags=cv.INTER_CUBIC)
     _, flat = cv.threshold(flat, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU)
     size = count_rows_cols(flat)
     if size is None:

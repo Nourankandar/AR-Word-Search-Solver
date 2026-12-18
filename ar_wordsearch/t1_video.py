@@ -217,6 +217,7 @@ def handle_key(key: int):
         ord("R"): "reset",
         ord("d"): "debug",
         ord("D"): "debug",
+        27: "quit",
     }
 
     return keys.get(key)

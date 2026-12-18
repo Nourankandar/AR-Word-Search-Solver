@@ -79,12 +79,22 @@ def main(argv=None) -> int:
     smoother = Safe("t5_draw", t5_draw.PoseSmoother, fakes.PoseSmoother)
     colors = word_colors(max(len(words), 1))
 
+    # النافذة: قابلة للتكبير والتصغير بالماوس، وبتفتح بحجم بيوسع بالشاشة (الصورة 1280x720 أكبر من شاشة اللابتوب)
+    cv.namedWindow("AR Word Search", cv.WINDOW_NORMAL | cv.WINDOW_KEEPRATIO)
+    cv.resizeWindow("AR Word Search", 960, 540)
+
     debug, paused, fps = args.debug, False, 0.0
+    wait_ms = 1 if str(args.source).isdigit() else 30   # فيديو أو صور: اعرضها بسرعة طبيعية (~30 صورة بالثانية). الكاميرا: بأسرع شي
     shown, frame, last_results, cache_key, layer = None, None, [], None, None
     while True:
         if not paused:
             frame = source.read()
-            if frame is None:
+            if frame is None:                       # خلص الفيديو: خلّي آخر صورة عالشاشة لحتى تكبس أي زر
+                if shown is not None:
+                    end = shown.copy()
+                    cv.putText(end, "END: press any key to close", (10, 70), cv.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+                    cv.imshow("AR Word Search", end)
+                    cv.waitKey(0)
                 break
             if args.mirror:
                 frame = cv.flip(frame, 1)
@@ -120,7 +130,7 @@ def main(argv=None) -> int:
             fps = meter.end_frame()
 
         cv.imshow("AR Word Search", shown)
-        action = handle_key(cv.waitKey(1) & 0xFF)
+        action = handle_key(cv.waitKey(wait_ms) & 0xFF)
         if action == "quit":
             break
         if action == "pause":

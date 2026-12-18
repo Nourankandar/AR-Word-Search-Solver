@@ -16,3 +16,5 @@ test_output/
 
 *.py[cod]
 __pycache__/
+
+try/

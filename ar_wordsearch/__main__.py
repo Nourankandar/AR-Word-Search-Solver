@@ -110,17 +110,33 @@ def main(argv=None) -> int:
 
             # T5
             t0 = time.perf_counter()
-            shown = frame
+            shown = frame.copy()
+
+            # ========== رسم مربع حول الشبكة إذا موجودة ==========
+            if grid is not None:
+                # رسم المربع الأخضر حول الشبكة
+                pts = np.int32(np.round(grid.corners)).reshape(-1, 1, 2)
+                cv.polylines(shown, [pts], True, (0, 255, 0), 3)   # أخضر سميك
+                
+                # كتابة حجم الشبكة
+                cv.putText(shown, f"Grid: {grid.rows}x{grid.cols}", (10, 60),
+                        cv.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+            else:
+                # إذا ما لقى الشبكة
+                cv.putText(shown, "لم استطع ايجاد الشبكة", (30, 80),
+                        cv.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
+            # ==================================================
+
             if grid is not None and results and state == State.TRACK:
                 corners = smoother.smooth(grid.corners)
                 dst = np.float32([[0, 0], [grid.cols * CELL, 0], [grid.cols * CELL, grid.rows * CELL], [0, grid.rows * CELL]])
                 H_inv = cv.getPerspectiveTransform(dst, np.float32(corners))
                 occluded = out.get("occluded")
                 key = (tuple((r.word, r.found, r.uncertain) for r in results), grid.rows, None if occluded is None else occluded.tobytes())
-                if key != cache_key:                   # لا نعيد رسم الخطوط إلا إذا تغيّرت النتائج
+                if key != cache_key:
                     layer = draw_lines(results, grid.rows, grid.cols, colors, occluded)
                     cache_key = key
-                shown = project_overlay(frame, layer[0], layer[1], H_inv)
+                shown = project_overlay(shown, layer[0], layer[1], H_inv)
             shown = draw_status_bar(shown, last_results, colors, state, fps)
             if debug:
                 shown = draw_debug(shown, grid, None)

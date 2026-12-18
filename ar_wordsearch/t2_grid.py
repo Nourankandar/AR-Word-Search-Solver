@@ -49,6 +49,66 @@ def find_candidates(binary: np.ndarray, min_area: float = 2000) -> list:
     return quads[:5]
 
 
+def find_text_block(binary: np.ndarray, min_letters: int = 20) -> list:
+    """شبكة بدون إطار: نلاقي كتلة الحروف نفسها بدل الإطار.
+    1) بقع بحجم حرف (أغلبية البقع بالصفحة هي حروف الشبكة).
+    2) نجمعها بسطور حسب y، ونخلي السطور المنتظمة فقط (حروف الشبكة مسافاتها متساوية،
+       بينما العنوان وقائمة الكلمات مسافاتها مختلفة بسبب الفراغ بين الكلمات).
+    3) أصغر مستطيل حول الحروف المنتظمة، منوسّعه نص خلية من كل جهة.
+    الدخل : binary من to_binary (المصغّرة). الخرج : قائمة فيها رباعي واحد (4, 2) float32، أو قائمة فاضية.
+    """
+    count, _, stats, cents = cv.connectedComponentsWithStats(binary, connectivity=8)
+    boxes = [(stats[i], cents[i]) for i in range(1, count)
+             if stats[i, cv.CC_STAT_AREA] >= 12 and stats[i, cv.CC_STAT_HEIGHT] >= 6]
+    if len(boxes) < min_letters:
+        return []
+    height = float(np.median([st[cv.CC_STAT_HEIGHT] for st, _ in boxes]))
+    keep = [ce for st, ce in boxes
+            if abs(st[cv.CC_STAT_HEIGHT] - height) <= 0.35 * height and st[cv.CC_STAT_WIDTH] <= 1.6 * height]
+    if len(keep) < min_letters:
+        return []
+
+    keep.sort(key=lambda p: p[1])                                    # نرتب حسب y ونقسم لسطور
+    lines, current = [], [keep[0]]
+    for point in keep[1:]:
+        if point[1] - np.mean([q[1] for q in current]) > 0.6 * height:
+            lines.append(current)
+            current = []
+        current.append(point)
+    lines.append(current)
+
+    good = []
+    for line in lines:
+        line = sorted(line, key=lambda q: q[0])
+        if len(line) < 6:
+            continue
+        xs = np.array([q[0] for q in line])
+        step = np.median(np.diff(xs))
+        chains, chain = [], [line[0]]                                    # نقطع السطر عند أي فجوة مو من مضاعفات الخطوة (ضجيج)
+        for prev, point in zip(line, line[1:]):
+            gap = point[0] - prev[0]
+            k = max(round(gap / step), 1)
+            if k <= 2 and abs(gap - k * step) < 0.25 * step:
+                chain.append(point)
+            else:
+                chains.append(chain)
+                chain = [point]
+        chains.append(chain)
+        best = max(chains, key=len)                                      # أطول سلسلة منتظمة بالسطر
+        if len(best) >= 6:
+            good.append(best)
+    if good:                                                             # نشيل السطور الأقصر بوضوح (حروف ضايعة أو ضجيج)
+        longest = np.percentile([len(line) for line in good], 75)
+        good = [line for line in good if len(line) >= 0.9 * longest]
+    if len(good) < 6 or sum(len(line) for line in good) < min_letters:
+        return []
+    inside = np.float32([q for line in good for q in line])
+    pitch = float(np.median([np.median(np.diff([q[0] for q in line])) for line in good]))
+    (cx, cy), (w, h), angle = cv.minAreaRect(inside)
+    box = cv.boxPoints(((cx, cy), (w + pitch, h + pitch), angle))
+    return [box.astype(np.float32)]
+
+
 def order_corners(quad: np.ndarray) -> np.ndarray:
     """ترتيب ثابت: أعلى يسار (أصغر x+y) ثم مع عقارب الساعة حول المركز.
     الدخل : quad (4, 2).
@@ -70,7 +130,7 @@ def grid_score(gray: np.ndarray, quad: np.ndarray) -> float:
     dst = np.float32([[0, 0], [400, 0], [400, 400], [0, 400]])
     warped = cv.warpPerspective(gray, cv.getPerspectiveTransform(np.float32(quad), dst), (400, 400))
     _, binary = cv.threshold(warped, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU)
-    binary = _crop(binary)
+    binary = _crop(_strip_lines(binary))
     good = sum(_count_peaks(binary.sum(axis=a)) is not None for a in (1, 0))
     return {2: 1.0, 1: 0.3, 0: 0.0}[good]
 
@@ -99,6 +159,18 @@ def refine_corners(gray_full: np.ndarray, corners: np.ndarray) -> np.ndarray:
     cv.cornerSubPix(gray_full, pts, (5, 5), (-1, -1), criteria)
     return pts.reshape(4, 2)
 
+def _strip_lines(binary: np.ndarray) -> np.ndarray:
+    """نمسح الخطوط الطويلة (إطار الشبكة وخطوط الجدول بين الخانات) حتى تبقى الحروف فقط.
+    الخط بيمتد على ثلث عرض الشبكة على الأقل، والحرف عمره ما بيوصل لهالطول.
+    الدخل : binary أبيض وأسود (الحبر أبيض). الخرج : نسخة بدون الخطوط الطويلة.
+    """
+    h, w = binary.shape
+    horizontal = cv.morphologyEx(binary, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, (max(w // 3, 3), 1)))
+    vertical = cv.morphologyEx(binary, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, (1, max(h // 3, 3))))
+    lines = cv.dilate(cv.bitwise_or(horizontal, vertical), np.ones((3, 3), np.uint8))
+    return cv.bitwise_and(binary, cv.bitwise_not(lines))
+
+
 def _crop(binary: np.ndarray) -> np.ndarray:
     """قص هامش صغير (2%) لتروح بقايا الإطار."""
     m = binary.shape[0] // 50
@@ -121,7 +193,7 @@ def count_rows_cols(warped_binary: np.ndarray) -> tuple:
     الدخل : warped_binary الشبكة المستقيمة (800x800) أبيض وأسود، بعد قص هامش صغير.
     الخرج : (rows, cols) بين 8 و16، أو None إذا العدد غير منطقي أو المسافات غير منتظمة.
     """
-    binary = _crop(warped_binary)
+    binary = _crop(_strip_lines(warped_binary))
     rows = _count_peaks(binary.sum(axis=1))
     cols = _count_peaks(binary.sum(axis=0))
     return (rows, cols) if rows and cols else None
@@ -178,14 +250,25 @@ def detect_grid(frame: np.ndarray) -> Optional[Grid]:
     small, scale = downscale(frame)
     gray, binary = to_binary(small)
     quad = choose_grid(gray, find_candidates(binary))
+    framed = quad is not None
+    if quad is None:                                  # ما في إطار: ندوّر على كتلة الحروف نفسها
+        quad = choose_grid(gray, find_text_block(binary))
     if quad is None:
         return None
     gray_full = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
+    h, w = gray_full.shape
     rough = np.float32(quad * scale)
-    corners = refine_corners(gray_full, rough)
+    rough[:, 0] = rough[:, 0].clip(0, w - 1)          # الزاوية لازم تبقى جوّا الصورة
+    rough[:, 1] = rough[:, 1].clip(0, h - 1)
+    corners = rough.copy()
+    if framed:                                        # بدون إطار ما في زاوية حقيقية نثبّتها
+        try:
+            corners = refine_corners(gray_full, rough)
+        except cv.error:
+            corners = rough.copy()
 
     dst = np.float32([[0, 0], [800, 0], [800, 800], [0, 800]])
-    flat = cv.warpPerspective(gray_full, cv.getPerspectiveTransform(rough, dst), (800, 800), flags=cv.INTER_CUBIC)
+    flat = cv.warpPerspective(gray_full, cv.getPerspectiveTransform(rough, dst), (800, 800))
     _, flat = cv.threshold(flat, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU)
     size = count_rows_cols(flat)
     if size is None:
